@@ -27,7 +27,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 
 /**
- * v3.7:
+ * v3.8:
  *  - кнопки руля ловим из ЛОГА (CanKeyHelper) -> шлём в HUR.
  *  - АВТО по AA, два источника сигнала:
  *      1) приёмник SESSION_STATE от HUR (живые переходы connecting/connected/projecting/disconnected);
@@ -38,6 +38,7 @@ import java.io.InputStreamReader;
  *  - Ручной переключатель HUR-режима = оверрайд (сбрасывается при разрыве AA).
  *  - После пересылки клавиши при включённом глушении — разовое повторное задавливание (защита от двойного действия).
  *  - Если HUR не отвечает на QUERY_STATE несколько циклов подряд (принуд. остановка/вылет) — считаем AA отключённым и возвращаем радио.
+ *  - Возврат источника ЯВНЫЙ: запоминаем последний живой источник перед глушением и восстанавливаем его setSourceId (resumeLastSource из OFF радио не поднимает).
  */
 public class WheelKeyService extends Service {
 
@@ -60,6 +61,8 @@ public class WheelKeyService extends Service {
     private static final String SVC_CLS = "com.zhonghong.logic.service.LogicService";
     private static final int DOMAIN_SOURCE = 2;
     private static final int ID_OFF = 4097;      // ID_OFF_ARM — глушит радио, HUR не ломает
+    private static final int ID_NULL = 4096;     // ID_NULL — не источник
+    private int sPrevSource = 0;                 // последний живой источник до глушения (по умолч. радио 0)
 
     public static volatile boolean sRunning = false;
     public static volatile boolean sBound = false;
@@ -130,7 +133,7 @@ public class WheelKeyService extends Service {
     @Override public void onDestroy() {
         mMain.removeCallbacks(mPoll);
         try { unregisterReceiver(mSessionRx); } catch (Exception ig) {}
-        if (sSilence) cmd("resumeLastSource", "");   // не оставлять ГУ в OFF
+        if (sSilence) cmd("setSourceId", "" + sPrevSource);   // не оставлять ГУ в OFF
         stopLogcatWatcher(); unbindLogic(); sRunning = false;
         super.onDestroy(); Log.i(TAG, "destroyed");
     }
@@ -243,8 +246,13 @@ public class WheelKeyService extends Service {
         applySilence(on);
     }
     private void applySilence(boolean on) {
-        if (on) cmd("setSourceId", "" + ID_OFF);
-        else cmd("resumeLastSource", "");
+        if (on) {
+            int cur = getSrc();
+            if (cur >= 0 && cur != ID_OFF && cur != ID_NULL) sPrevSource = cur;  // запомнить живой источник
+            cmd("setSourceId", "" + ID_OFF);
+        } else {
+            cmd("setSourceId", "" + sPrevSource);   // явный возврат (надёжнее resumeLastSource из OFF)
+        }
     }
 
     // ---------------- bind (управление источником) ----------------
