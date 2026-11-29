@@ -27,7 +27,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 
 /**
- * v3.6:
+ * v3.7:
  *  - кнопки руля ловим из ЛОГА (CanKeyHelper) -> шлём в HUR.
  *  - АВТО по AA, два источника сигнала:
  *      1) приёмник SESSION_STATE от HUR (живые переходы connecting/connected/projecting/disconnected);
@@ -37,6 +37,7 @@ import java.io.InputStreamReader;
  *    => можно вручную включить радио (пауза в AA), и оно не будет выключаться само.
  *  - Ручной переключатель HUR-режима = оверрайд (сбрасывается при разрыве AA).
  *  - После пересылки клавиши при включённом глушении — разовое повторное задавливание (защита от двойного действия).
+ *  - Если HUR не отвечает на QUERY_STATE несколько циклов подряд (принуд. остановка/вылет) — считаем AA отключённым и возвращаем радио.
  */
 public class WheelKeyService extends Service {
 
@@ -53,6 +54,7 @@ public class WheelKeyService extends Service {
     private static final String HUR_SESSION_ACTION = "com.andrerinas.headunitrevived.SESSION_STATE";
     private static final String HUR_QUERY_ACTION   = "com.andrerinas.openheadunit.ACTION_QUERY_STATE";
     private static final long POLL_MS = 4000L;
+    private static final int NO_RESP_LIMIT = 2;  // столько пустых ответов подряд = HUR не отвечает -> AA off
 
     private static final String SVC_PKG = "com.zhonghong.logic";
     private static final String SVC_CLS = "com.zhonghong.logic.service.LogicService";
@@ -77,6 +79,7 @@ public class WheelKeyService extends Service {
     private Thread mLogThread;
     private volatile boolean mLogRun = false;
     private int mLastActive = -1;   // -1 неизвестно, 0 неактивен, 1 активен (по фронту)
+    private int mNoResp = 0;        // счётчик пустых ответов QUERY_STATE подряд
 
     private final BroadcastReceiver mSessionRx = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent it) { onSession(it); }
@@ -171,14 +174,27 @@ public class WheelKeyService extends Service {
             sendOrderedBroadcast(q, null, new BroadcastReceiver() {
                 @Override public void onReceive(Context c, Intent i) {
                     String data = getResultData();
-                    if (data == null || data.length() == 0) return;
-                    String d = data.replaceAll("\\s", "");
+                    String d = data == null ? "" : data.replaceAll("\\s", "");
                     boolean connected = d.contains("\"connected\":true");
                     boolean isFalse   = d.contains("\"connected\":false");
-                    sAaRaw = data.length() > 160 ? data.substring(0, 160) : data;
-                    sAaState = connected ? "connected" : (isFalse ? "disconnected" : sAaState);
-                    if (connected) setAaActive(true);
-                    else if (isFalse) setAaActive(false);
+                    if (connected) {
+                        mNoResp = 0;
+                        sAaRaw = data.length() > 160 ? data.substring(0, 160) : data;
+                        sAaState = "connected";
+                        setAaActive(true);
+                    } else if (isFalse) {
+                        mNoResp = 0;
+                        sAaRaw = data.length() > 160 ? data.substring(0, 160) : data;
+                        sAaState = "disconnected";
+                        setAaActive(false);
+                    } else {
+                        if (mNoResp < 100) mNoResp++;      // нет ответа — ждём несколько циклов
+                        if (mNoResp >= NO_RESP_LIMIT) {
+                            sAaState = "disconnected (нет ответа HUR)";
+                            sAaRaw = "(HUR не отвечает на QUERY_STATE)";
+                            setAaActive(false);
+                        }
+                    }
                 }
             }, mMain, 0, null, null);
         } catch (Exception e) { Log.w(TAG, "query err " + e); }

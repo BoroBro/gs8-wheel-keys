@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.BLACK);
 
         TextView title = new TextView(this);
-        title.setText("GS8 Wheel Keys (v3.6)");
+        title.setText("GS8 Wheel Keys (v3.7)");
         title.setTextSize(20); title.setTextColor(Color.WHITE);
         root.addView(title, new LinearLayout.LayoutParams(MATCH, WRAP));
 
